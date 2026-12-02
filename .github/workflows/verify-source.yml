@@ -1,4 +1,3 @@
-
 name: Verify AFTER HOURS Source
 
 on:
@@ -15,28 +14,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract and verify project
+      - name: Verify project source files
         run: |
-          ZIP_FILE=$(find . -type f -name "AFTER_HOURS_PS4_Prototype_01.zip" -not -path "./.git/*" | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Project ZIP not found"
+          if [ ! -f "main.cpp" ]; then
+            echo "main.cpp not found in repository root"
             exit 1
           fi
 
           mkdir -p build/source
-          unzip -q "$ZIP_FILE" -d build/source
-
-          SOURCE=$(find build/source -type f -name "main.cpp" | head -n 1)
-
-          if [ -z "$SOURCE" ]; then
-            echo "main.cpp not found"
-            exit 1
+          cp -r .github README.md main.cpp build/source/ 2>/dev/null || true
+          if [ -f "PROJECT_STATUS.txt" ]; then
+            cp PROJECT_STATUS.txt build/source/
+          elif [ -f "PROJECT_STATUS" ]; then
+            cp PROJECT_STATUS build/source/
           fi
 
-          echo "Project source verified: $SOURCE"
+          echo "Project source verified successfully"
 
-      - name: Upload extracted source
+      - name: Upload verified source
         uses: actions/upload-artifact@v4
         with:
           name: AFTER-HOURS-source
