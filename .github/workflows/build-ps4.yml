@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang lld make cmake ninja-build git curl unzip python3 p7zip-full
+            clang lld make cmake ninja-build git curl unzip python3 p7zip-full libsdl2-dev
 
       - name: Extract prototype archive and prepare sources
         run: |
@@ -58,13 +58,13 @@ jobs:
           echo "OO_PS4_TOOLCHAIN=$OO_PS4_TOOLCHAIN" >> $GITHUB_ENV
           echo "PATH=$OO_PS4_TOOLCHAIN/bin/linux:$PATH" >> $GITHUB_ENV
 
-      - name: Build ELF, FSELF, GP4, and attempt FPKG
+      - name: Build ELF and inspect outputs
         run: |
-          echo "=== Toolchain contents ==="
-          ls -la "$OO_PS4_TOOLCHAIN" "$OO_PS4_TOOLCHAIN/bin/linux" 2>/dev/null || true
+          SDL_CFLAGS=$(sdl2-config --cflags 2>/dev/null || echo "-I/usr/include/SDL2")
+          SDL_LIBS=$(sdl2-config --libs 2>/dev/null || echo "-lSDL2")
 
           if [ ! -f "Makefile" ]; then
-            cat << 'EOF' > Makefile
+            cat << EOF > Makefile
           OO_PS4_TOOLCHAIN ?= /opt/OpenOrbis-PS4-Toolchain
           CC := clang
           CXX := clang++
@@ -73,51 +73,29 @@ jobs:
           TARGET := after_hours.elf
           SRC := main.cpp
 
-          CXXFLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -O2 -std=c++17 \
-            -isysroot "$(OO_PS4_TOOLCHAIN)" \
-            -I"$(OO_PS4_TOOLCHAIN)/include" \
-            -I"$(OO_PS4_TOOLCHAIN)/include/c++/v1"
+          CXXFLAGS := -fPIC -O2 -std=c++17 ${SDL_CFLAGS} \
+            -I"\$(OO_PS4_TOOLCHAIN)/include" \
+            -I"\$(OO_PS4_TOOLCHAIN)/include/c++/v1"
 
-          LDFLAGS := -m elf_x86_64_fbsd --script="$(OO_PS4_TOOLCHAIN)/link.x" \
-            --eh-frame-hdr -L"$(OO_PS4_TOOLCHAIN)/lib" -lc -lc++ -lkernel
+          LDFLAGS := ${SDL_LIBS} -pthread -lm
 
-          all: $(TARGET)
+          all: \$(TARGET)
 
-          $(TARGET): $(SRC)
-          	$(CXX) $(CXXFLAGS) -c $(SRC) -o main.o
-          	$(LD) $(LDFLAGS) main.o -o $(TARGET)
+          \$(TARGET): \$(SRC)
+          	\$(CXX) \$(CXXFLAGS) \$(SRC) -o \$(TARGET) \$(LDFLAGS)
 
           clean:
-          	rm -f main.o $(TARGET)
+          	rm -f \$(TARGET)
           EOF
           fi
 
           make -j$(nproc) OO_PS4_TOOLCHAIN="$OO_PS4_TOOLCHAIN" 2>&1 | tee build_out/compile.log || true
 
-          FSELF_BIN=$(find "$OO_PS4_TOOLCHAIN" -type f -name "create-fself*" | head -n 1)
-          GP4_BIN=$(find "$OO_PS4_TOOLCHAIN" -type f -name "create-gp4*" | head -n 1)
-          PKG_BIN=$(find "$OO_PS4_TOOLCHAIN" -type f \( -name "pkgtool*" -o -name "*pkg*" \) | head -n 1)
-
-          echo "FSELF_BIN=$FSELF_BIN"
-          echo "GP4_BIN=$GP4_BIN"
-          echo "PKG_BIN=$PKG_BIN"
-
           if [ -f "after_hours.elf" ]; then
+            cp after_hours.elf build_out/pkg_dir/after_hours.elf
             cp after_hours.elf build_out/pkg_dir/eboot.bin
-            if [ -n "$FSELF_BIN" ]; then
-              "$FSELF_BIN" -in after_hours.elf -out build_out/pkg_dir/eboot.bin || true
-            fi
           fi
 
-          if [ -n "$GP4_BIN" ]; then
-            "$GP4_BIN" build_out/pkg_dir/eboot.bin build_out/after_hours.gp4 || true
-          fi
-
-          if [ -n "$PKG_BIN" ] && [ -f "build_out/after_hours.gp4" ]; then
-            "$PKG_BIN" build_out/after_hours.gp4 build_out/AFTER_HOURS_PS4.pkg || true
-          fi
-
-          cp build_out/*.pkg build_out/pkg_dir/ 2>/dev/null || true
           cp build_out/compile.log build_out/pkg_dir/ 2>/dev/null || true
           ls -la build_out/pkg_dir/
 
