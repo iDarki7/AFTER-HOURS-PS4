@@ -42,8 +42,6 @@ jobs:
             cp extracted_proto/source/main.cpp main.cpp
           fi
 
-          ls -la
-
       - name: Setup OpenOrbis PS4 Toolchain
         run: |
           export OO_PS4_TOOLCHAIN=/opt/OpenOrbis-PS4-Toolchain
@@ -58,13 +56,29 @@ jobs:
           echo "OO_PS4_TOOLCHAIN=$OO_PS4_TOOLCHAIN" >> $GITHUB_ENV
           echo "PATH=$OO_PS4_TOOLCHAIN/bin/linux:$PATH" >> $GITHUB_ENV
 
-      - name: Build ELF and inspect outputs
+      - name: Generate basic sce_sys and build ELF
         run: |
+          python3 - << 'EOF'
+          import os, struct, zlib
+
+          os.makedirs("build_out/pkg_dir/sce_sys", exist_ok=True)
+
+          # Minimal 128x128 PNG (solid dark blue-gray) as placeholder icon0.png
+          def make_png(w, h, rgba):
+              def chunk(tag, data):
+                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+              raw = b"".join(b"\x00" + bytes(rgba) * w for _ in range(h))
+              ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+          with open("build_out/pkg_dir/sce_sys/icon0.png", "wb") as f:
+              f.write(make_png(128, 128, (20, 28, 42, 255)))
+          EOF
+
           SDL_CFLAGS=$(sdl2-config --cflags 2>/dev/null || echo "-I/usr/include/SDL2")
           SDL_LIBS=$(sdl2-config --libs 2>/dev/null || echo "-lSDL2")
 
-          if [ ! -f "Makefile" ]; then
-            cat << EOF > Makefile
+          cat << EOF > Makefile
           OO_PS4_TOOLCHAIN ?= /opt/OpenOrbis-PS4-Toolchain
           CC := clang
           CXX := clang++
@@ -87,7 +101,6 @@ jobs:
           clean:
           	rm -f \$(TARGET)
           EOF
-          fi
 
           make -j$(nproc) OO_PS4_TOOLCHAIN="$OO_PS4_TOOLCHAIN" 2>&1 | tee build_out/compile.log || true
 
@@ -97,7 +110,7 @@ jobs:
           fi
 
           cp build_out/compile.log build_out/pkg_dir/ 2>/dev/null || true
-          ls -la build_out/pkg_dir/
+          ls -la build_out/pkg_dir/ build_out/pkg_dir/sce_sys/
 
       - name: Upload build output artifact
         uses: actions/upload-artifact@v4
