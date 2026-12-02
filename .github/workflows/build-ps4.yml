@@ -1,0 +1,63 @@
+
+name: AFTER HOURS PS4 Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Download AFTER HOURS source
+        uses: actions/checkout@v4
+
+      - name: Download official OpenOrbis SDL2 sample
+        uses: actions/checkout@v4
+        with:
+          repository: OpenOrbis/OpenOrbis-PS4-Toolchain
+          ref: master
+          path: oosdk
+
+      - name: Prepare AFTER HOURS project
+        run: |
+          set -e
+
+          mkdir -p build
+          cp -a oosdk/samples/SDL2 build/SDL2
+
+          rm -f build/SDL2/SDL2/*.cpp
+          cp main.cpp build/SDL2/SDL2/main.cpp
+
+          sed -i 's/^TITLE :=.*/TITLE := AFTER HOURS/' build/SDL2/Makefile
+          sed -i 's/^TITLE_ID :=.*/TITLE_ID := AFHR00001/' build/SDL2/Makefile
+          sed -i 's/^CONTENT_ID :=.*/CONTENT_ID := IV0000-AFHR00001_00-AFTERHOURS000001/' build/SDL2/Makefile
+
+          if [ -f build/SDL2/sce_sys/about/right.prx ] && [ ! -f build/SDL2/sce_sys/about/right.sprx ]; then
+            cp build/SDL2/sce_sys/about/right.prx build/SDL2/sce_sys/about/right.sprx
+          fi
+
+          test -f build/SDL2/sce_sys/about/right.sprx
+          test -f build/SDL2/sce_sys/icon0.png
+          test -f build/SDL2/SDL2/main.cpp
+
+      - name: Build PS4 package
+        uses: OpenOrbis/toolchain-action@main
+        with:
+          version: v0.5.1
+          command: cd build/SDL2 && make
+
+      - name: Upload PKG file
+        uses: actions/upload-artifact@v4
+        with:
+          name: AFTER-HOURS-PS4-PKG
+          path: |
+            build/SDL2/*.pkg
+            build/SDL2/eboot.bin
+          if-no-files-found: error
