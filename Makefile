@@ -1,4 +1,7 @@
+# Invariant globalization: PkgTool.Core is a .NET tool and GitHub Actions
+# runners may lack a compatible ICU package; this avoids the crash in sfo_new.
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT := 1
+
 # AFTER HOURS - OpenOrbis PS4 build
 TITLE       := AFTER HOURS - PS4 Prototype 0.1
 VERSION     := 01.00
