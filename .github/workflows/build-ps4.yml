@@ -3,13 +3,15 @@ name: Build AFTER HOURS PS4 FPKG
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
-      - 'main.cpp'
-      - 'source/main.cpp'
-      - 'AFTER_HOURS_PS4_Prototype_01.zip'
+      - '**/*.cpp'
+      - '**/*.c'
       - 'Makefile'
+      - 'AFTER_HOURS_PS4_Prototype_01.zip'
+      - 'assets/**'
+      - 'sce_sys/**'
+      - 'sce_module/**'
       - '.github/workflows/build-ps4.yml'
 
 permissions:
@@ -22,123 +24,92 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build dependencies
+      - name: Install host tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang lld make cmake ninja-build git curl unzip python3 p7zip-full libsdl2-dev
+          sudo apt-get install -y --no-install-recommends clang lld make curl tar file unzip python3
 
-      - name: Extract prototype archive and prepare sources
+      - name: Prepare source and package metadata
+        shell: bash
         run: |
-          mkdir -p extracted_proto build_out/pkg_dir/sce_sys
-
-          if [ -f "AFTER_HOURS_PS4_Prototype_01.zip" ]; then
-            unzip -q -o "AFTER_HOURS_PS4_Prototype_01.zip" -d extracted_proto
-          fi
-
-          if [ ! -f "main.cpp" ] && [ -f "source/main.cpp" ]; then
-            cp source/main.cpp main.cpp
-          elif [ ! -f "main.cpp" ] && [ -f "extracted_proto/source/main.cpp" ]; then
+          set -euo pipefail
+          if [ ! -f main.cpp ] && [ -f source/main.cpp ]; then cp source/main.cpp main.cpp; fi
+          if [ ! -f main.cpp ] && [ -f AFTER_HOURS_PS4_Prototype_01.zip ]; then
+            mkdir -p extracted_proto
+            unzip -q -o AFTER_HOURS_PS4_Prototype_01.zip -d extracted_proto
+            test -f extracted_proto/source/main.cpp
             cp extracted_proto/source/main.cpp main.cpp
           fi
+          test -f main.cpp
 
-      - name: Setup OpenOrbis PS4 Toolchain
+      - name: Download official OpenOrbis release toolchain
+        shell: bash
+        env:
+          OO_VERSION: v0.5.4
+          OO_SHA256: 3c7cd5bb593ca74fa1c13fd59f3938dc0fc07985167f7275063019e63abe4526
         run: |
-          export OO_PS4_TOOLCHAIN=/opt/OpenOrbis-PS4-Toolchain
-          sudo mkdir -p "$OO_PS4_TOOLCHAIN"
-          git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git /tmp/oo-repo
-          sudo cp -r /tmp/oo-repo/* "$OO_PS4_TOOLCHAIN/"
+          set -euo pipefail
+          curl -fL --retry 3 -o "$RUNNER_TEMP/openorbis.tar.gz" \
+            "https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/${OO_VERSION}/toolchain-llvm-18.tar.gz"
+          echo "${OO_SHA256}  $RUNNER_TEMP/openorbis.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/openorbis"
+          tar -xzf "$RUNNER_TEMP/openorbis.tar.gz" -C "$RUNNER_TEMP/openorbis"
+          ROOT="$(find "$RUNNER_TEMP/openorbis" -type f -name link.x -printf '%h\n' | head -n1)"
+          test -n "$ROOT"
+          chmod +x "$ROOT/bin/linux"/* || true
+          echo "OO_PS4_TOOLCHAIN=$ROOT" >> "$GITHUB_ENV"
+          echo "$ROOT/bin/linux" >> "$GITHUB_PATH"
+          test -x "$ROOT/bin/linux/create-fself"
+          test -x "$ROOT/bin/linux/create-gp4"
+          test -x "$ROOT/bin/linux/PkgTool.Core"
+          test -f "$ROOT/include/SDL2/SDL.h"
+          test -f "$ROOT/lib/libSDL2.a"
 
-          if [ -d "$OO_PS4_TOOLCHAIN/bin/linux" ]; then
-            sudo chmod -R +x "$OO_PS4_TOOLCHAIN/bin/linux" || true
-          fi
-
-          echo "OO_PS4_TOOLCHAIN=$OO_PS4_TOOLCHAIN" >> $GITHUB_ENV
-          echo "PATH=$OO_PS4_TOOLCHAIN/bin/linux:$PATH" >> $GITHUB_ENV
-
-      - name: Generate sce_sys assets, gp4 project, and build ELF
+      - name: Prepare sce_sys files
+        shell: bash
         run: |
-          python3 - << 'EOF'
-          import os, struct, zlib
-
-          os.makedirs("build_out/pkg_dir/sce_sys", exist_ok=True)
-
-          def make_png(w, h, rgba):
-              def chunk(tag, data):
-                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-              raw = b"".join(b"\x00" + bytes(rgba) * w for _ in range(h))
-              ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
-              return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-
-          with open("build_out/pkg_dir/sce_sys/icon0.png", "wb") as f:
-              f.write(make_png(128, 128, (20, 28, 42, 255)))
-
-          # Basic SFO-like placeholder file for packaging structure inspection
-          title = b"AFTER HOURS\x00"
-          sfo_header = b"\x00PSF\x01\x01\x00\x00\x24\x00\x00\x00\x44\x00\x00\x00\x01\x00\x00\x00"
-          index_entry = struct.pack("<HHIII", 0, 0x0004, 0x0204, len(title), 0)
-          sfo_data = sfo_header + index_entry + b"TITLE\x00\x00\x00" + title
-          with open("build_out/pkg_dir/sce_sys/param.sfo", "wb") as f:
-              f.write(sfo_data)
-
-          gp4_xml = """<?xml version="1.0" encoding="utf-8" standalone="yes"?>
-          <psproject fmt="gp4" version="1000">
-            <volume>
-              <volume_type>pkg_ps4_app</volume_type>
-              <volume_id>AFTRO0001-APP00000</volume_id>
-              <package_content>whole</package_content>
-            </volume>
-            <files>
-              <file targ_path="eboot.bin" orig_path="eboot.bin"/>
-              <file targ_path="sce_sys/icon0.png" orig_path="sce_sys/icon0.png"/>
-              <file targ_path="sce_sys/param.sfo" orig_path="sce_sys/param.sfo"/>
-            </files>
-          </psproject>
-          """
-          with open("build_out/pkg_dir/after_hours.gp4", "w", encoding="utf-8") as f:
-              f.write(gp4_xml.strip() + "\n")
-          EOF
-
-          SDL_CFLAGS=$(sdl2-config --cflags 2>/dev/null || echo "-I/usr/include/SDL2")
-          SDL_LIBS=$(sdl2-config --libs 2>/dev/null || echo "-lSDL2")
-
-          cat << EOF > Makefile
-          OO_PS4_TOOLCHAIN ?= /opt/OpenOrbis-PS4-Toolchain
-          CC := clang
-          CXX := clang++
-          LD := ld.lld
-
-          TARGET := after_hours.elf
-          SRC := main.cpp
-
-          CXXFLAGS := -fPIC -O2 -std=c++17 ${SDL_CFLAGS} \
-            -I"\$(OO_PS4_TOOLCHAIN)/include" \
-            -I"\$(OO_PS4_TOOLCHAIN)/include/c++/v1"
-
-          LDFLAGS := ${SDL_LIBS} -pthread -lm
-
-          all: \$(TARGET)
-
-          \$(TARGET): \$(SRC)
-          	\$(CXX) \$(CXXFLAGS) \$(SRC) -o \$(TARGET) \$(LDFLAGS)
-
-          clean:
-          	rm -f \$(TARGET)
-          EOF
-
-          make -j$(nproc) OO_PS4_TOOLCHAIN="$OO_PS4_TOOLCHAIN" 2>&1 | tee build_out/compile.log || true
-
-          if [ -f "after_hours.elf" ]; then
-            cp after_hours.elf build_out/pkg_dir/after_hours.elf
-            cp after_hours.elf build_out/pkg_dir/eboot.bin
+          set -euo pipefail
+          mkdir -p sce_sys/about
+          if [ ! -f sce_sys/icon0.png ]; then
+            python3 - <<'PY'
+          import struct, zlib
+          def chunk(tag, data):
+              return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+          w = h = 128
+          raw = b''.join(b'\x00' + bytes((20, 28, 42, 255)) * w for _ in range(h))
+          ihdr = struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)
+          png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+          open('sce_sys/icon0.png', 'wb').write(png)
+          PY
           fi
+          if [ ! -f sce_sys/about/right.sprx ]; then
+            RIGHT="$(find "$OO_PS4_TOOLCHAIN/samples" -path '*/sce_sys/about/right.sprx' -type f | head -n1)"
+            test -n "$RIGHT"
+            cp "$RIGHT" sce_sys/about/right.sprx
+          fi
+          test -f sce_sys/icon0.png
+          test -f sce_sys/about/right.sprx
 
-          cp build_out/compile.log build_out/pkg_dir/ 2>/dev/null || true
-          ls -la build_out/pkg_dir/ build_out/pkg_dir/sce_sys/
+      - name: Build Orbis ELF, fake SELF and FPKG
+        shell: bash
+        run: |
+          set -euo pipefail
+          make clean || true
+          make -j"$(nproc)"
+          file build/after_hours.elf eboot.bin
+          test -s eboot.bin
+          test -s IV0000-AFTRO0001_00-AFTERHOURS000001.pkg
 
-      - name: Upload build output artifact
+      - name: Upload FPKG and build metadata
         uses: actions/upload-artifact@v4
         with:
-          name: AFTER-HOURS-PS4-output
-          path: build_out/pkg_dir/
-          if-no-files-found: warn
+          name: AFTER-HOURS-PS4-FPKG
+          if-no-files-found: error
+          path: |
+            IV0000-AFTRO0001_00-AFTERHOURS000001.pkg
+            eboot.bin
+            build/after_hours.elf
+            pkg.gp4
+            sce_sys/param.sfo
+            sce_sys/icon0.png
+            sce_sys/about/right.sprx
