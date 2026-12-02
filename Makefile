@@ -16,6 +16,9 @@ TOOLCHAIN   := $(OO_PS4_TOOLCHAIN)
 PROJECT     := after_hours
 BUILD       := build
 
+# Runtime modules that must be packaged inside sce_module/
+SCE_MODULES := sce_module/libc.prx sce_module/libSceFios2.prx
+
 # Accept either main.cpp at repository root or source/*.cpp.
 SRC_CPP     := $(wildcard *.cpp) $(wildcard source/*.cpp)
 SRC_C       := $(wildcard *.c) $(wildcard source/*.c)
@@ -75,9 +78,15 @@ sce_sys/param.sfo: Makefile
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ TITLE_ID --type Utf8 --maxsize 12 --value '$(TITLE_ID)'
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core sfo_setentry $@ VERSION --type Utf8 --maxsize 8 --value '$(VERSION)'
 
+# Copy the runtime modules from the OpenOrbis toolchain into the package.
+sce_module/%.prx:
+	mkdir -p sce_module
+	cp "$$(find $(TOOLCHAIN) -name $(notdir $@) | head -n1)" $@
+	test -s $@
+
 # right.sprx is supplied by the OpenOrbis sample/template. It must exist in sce_sys/about.
-pkg.gp4: eboot.bin sce_sys/param.sfo sce_sys/icon0.png sce_sys/about/right.sprx
-	$(TOOLCHAIN)/bin/$(CDIR)/create-gp4 -out $@ --content-id=$(CONTENT_ID) --files "$^" $(wildcard assets/**/*) $(wildcard sce_module/*)
+pkg.gp4: eboot.bin sce_sys/param.sfo sce_sys/icon0.png sce_sys/about/right.sprx $(SCE_MODULES)
+	$(TOOLCHAIN)/bin/$(CDIR)/create-gp4 -out $@ --content-id=$(CONTENT_ID) --files "$^" $(wildcard assets/**/*)
 
 $(CONTENT_ID).pkg: pkg.gp4
 	$(TOOLCHAIN)/bin/$(CDIR)/PkgTool.Core pkg_build $< .
