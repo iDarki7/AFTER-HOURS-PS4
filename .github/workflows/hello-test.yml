@@ -52,6 +52,8 @@ jobs:
           test -n "$PKG"
           mkdir -p "$GITHUB_WORKSPACE/hello_out"
           cp "$PKG" "$GITHUB_WORKSPACE/hello_out/"
+          cp -f pkg.gp4 "$GITHUB_WORKSPACE/hello_out/" 2>/dev/null || true
+          cp -f pkg/sce_sys/param.sfo "$GITHUB_WORKSPACE/hello_out/" 2>/dev/null || true
           ls -l "$GITHUB_WORKSPACE/hello_out"
 
       - name: Upload hello_world pkg
@@ -59,4 +61,4 @@ jobs:
         with:
           name: HELLO-WORLD-PKG
           if-no-files-found: error
-          path: hello_out/*.pkg
+          path: hello_out/*
