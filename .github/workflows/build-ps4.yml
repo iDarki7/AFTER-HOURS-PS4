@@ -3,14 +3,13 @@ name: Build AFTER HOURS PS4 FPKG
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     paths:
       - 'main.cpp'
+      - 'source/main.cpp'
       - 'AFTER_HOURS_PS4_Prototype_01.zip'
       - 'Makefile'
-      - 'SDL2/**'
-      - 'sce_sys/**'
-      - 'sce_module/**'
-      - 'assets/**'
       - '.github/workflows/build-ps4.yml'
 
 permissions:
@@ -23,48 +22,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install build tools
+      - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             clang lld make cmake ninja-build git curl unzip python3 p7zip-full
 
-      - name: Extract prototype archive & inspect contents
+      - name: Extract prototype archive and prepare sources
         run: |
-          mkdir -p extracted_proto build_out/pkg_dir
+          mkdir -p extracted_proto build_out/pkg_dir/sce_sys
 
           if [ -f "AFTER_HOURS_PS4_Prototype_01.zip" ]; then
-            echo "Extracting AFTER_HOURS_PS4_Prototype_01.zip..."
             unzip -q -o "AFTER_HOURS_PS4_Prototype_01.zip" -d extracted_proto
-          else
-            echo "Warning: AFTER_HOURS_PS4_Prototype_01.zip not found in root."
           fi
 
-          echo "=== Extracted prototype tree ==="
-          find extracted_proto -maxdepth 4 -not -path '*/.*'
-
-          # إذا كان الأرشيف يحتوي مجلداً داخلياً واحداً، نرفعه خطوة لتسهيل الوصول
-          INNER_DIR=$(find extracted_proto -mindepth 1 -maxdepth 1 -type d | head -n 1)
-          if [ -n "$INNER_DIR" ] && [ ! -f "extracted_proto/Makefile" ] && [ -f "$INNER_DIR/Makefile" ]; then
-            cp -rn "$INNER_DIR"/* extracted_proto/ || true
+          if [ ! -f "main.cpp" ] && [ -f "source/main.cpp" ]; then
+            cp source/main.cpp main.cpp
+          elif [ ! -f "main.cpp" ] && [ -f "extracted_proto/source/main.cpp" ]; then
+            cp extracted_proto/source/main.cpp main.cpp
           fi
 
-          # نسخ ملفات المشروع من الأرشيف إذا لم تكن موجودة في الجذر
-          cp -rn extracted_proto/* . 2>/dev/null || true
-
-          # إبقاء main.cpp الموجود في جذر المستودع إن وُجد
-          if [ -f "main.cpp" ]; then
-            echo "Root main.cpp is present."
-          fi
-
-          echo "=== Workspace root after merge ==="
           ls -la
 
       - name: Setup OpenOrbis PS4 Toolchain
         run: |
           export OO_PS4_TOOLCHAIN=/opt/OpenOrbis-PS4-Toolchain
           sudo mkdir -p "$OO_PS4_TOOLCHAIN"
-
           git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git /tmp/oo-repo
           sudo cp -r /tmp/oo-repo/* "$OO_PS4_TOOLCHAIN/"
 
@@ -75,30 +58,72 @@ jobs:
           echo "OO_PS4_TOOLCHAIN=$OO_PS4_TOOLCHAIN" >> $GITHUB_ENV
           echo "PATH=$OO_PS4_TOOLCHAIN/bin/linux:$PATH" >> $GITHUB_ENV
 
-      - name: Attempt build & inspect toolchain tools
+      - name: Build ELF, FSELF, GP4, and attempt FPKG
         run: |
-          echo "=== Checking OpenOrbis binaries ==="
-          find "$OO_PS4_TOOLCHAIN" -maxdepth 3 -type f \( -name "*fself*" -o -name "*gp4*" -o -iname "*pkg*" -o -name "link.x" \) || true
+          echo "=== Toolchain contents ==="
+          ls -la "$OO_PS4_TOOLCHAIN" "$OO_PS4_TOOLCHAIN/bin/linux" 2>/dev/null || true
 
-          if [ -f "Makefile" ]; then
-            echo "=== Running make ==="
-            make -j$(nproc) OO_PS4_TOOLCHAIN="$OO_PS4_TOOLCHAIN" || echo "Make exited with non-zero status (check logs above)"
-          else
-            echo "No Makefile found after extraction."
+          if [ ! -f "Makefile" ]; then
+            cat << 'EOF' > Makefile
+          OO_PS4_TOOLCHAIN ?= /opt/OpenOrbis-PS4-Toolchain
+          CC := clang
+          CXX := clang++
+          LD := ld.lld
+
+          TARGET := after_hours.elf
+          SRC := main.cpp
+
+          CXXFLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -O2 -std=c++17 \
+            -isysroot "$(OO_PS4_TOOLCHAIN)" \
+            -I"$(OO_PS4_TOOLCHAIN)/include" \
+            -I"$(OO_PS4_TOOLCHAIN)/include/c++/v1"
+
+          LDFLAGS := -m elf_x86_64_fbsd --script="$(OO_PS4_TOOLCHAIN)/link.x" \
+            --eh-frame-hdr -L"$(OO_PS4_TOOLCHAIN)/lib" -lc -lc++ -lkernel
+
+          all: $(TARGET)
+
+          $(TARGET): $(SRC)
+          	$(CXX) $(CXXFLAGS) -c $(SRC) -o main.o
+          	$(LD) $(LDFLAGS) main.o -o $(TARGET)
+
+          clean:
+          	rm -f main.o $(TARGET)
+          EOF
           fi
 
-          # تجهيز ملفات الحزمة المتوفرة لرفعها وفحصها
-          cp -r sce_sys build_out/pkg_dir/ 2>/dev/null || mkdir -p build_out/pkg_dir/sce_sys
-          cp -r sce_module build_out/pkg_dir/ 2>/dev/null || true
-          cp -r assets build_out/pkg_dir/ 2>/dev/null || true
+          make -j$(nproc) OO_PS4_TOOLCHAIN="$OO_PS4_TOOLCHAIN" 2>&1 | tee build_out/compile.log || true
 
-          find . -maxdepth 3 \( -name "*.elf" -o -name "*.oelf" -o -name "*.bin" -o -name "*.pkg" \) -not -path "./build_out/*" -exec cp {} build_out/pkg_dir/ \; 2>/dev/null || true
+          FSELF_BIN=$(find "$OO_PS4_TOOLCHAIN" -type f -name "create-fself*" | head -n 1)
+          GP4_BIN=$(find "$OO_PS4_TOOLCHAIN" -type f -name "create-gp4*" | head -n 1)
+          PKG_BIN=$(find "$OO_PS4_TOOLCHAIN" -type f \( -name "pkgtool*" -o -name "*pkg*" \) | head -n 1)
 
+          echo "FSELF_BIN=$FSELF_BIN"
+          echo "GP4_BIN=$GP4_BIN"
+          echo "PKG_BIN=$PKG_BIN"
+
+          if [ -f "after_hours.elf" ]; then
+            cp after_hours.elf build_out/pkg_dir/eboot.bin
+            if [ -n "$FSELF_BIN" ]; then
+              "$FSELF_BIN" -in after_hours.elf -out build_out/pkg_dir/eboot.bin || true
+            fi
+          fi
+
+          if [ -n "$GP4_BIN" ]; then
+            "$GP4_BIN" build_out/pkg_dir/eboot.bin build_out/after_hours.gp4 || true
+          fi
+
+          if [ -n "$PKG_BIN" ] && [ -f "build_out/after_hours.gp4" ]; then
+            "$PKG_BIN" build_out/after_hours.gp4 build_out/AFTER_HOURS_PS4.pkg || true
+          fi
+
+          cp build_out/*.pkg build_out/pkg_dir/ 2>/dev/null || true
+          cp build_out/compile.log build_out/pkg_dir/ 2>/dev/null || true
           ls -la build_out/pkg_dir/
 
       - name: Upload build output artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AFTER-HOURS-build-inspect
+          name: AFTER-HOURS-PS4-output
           path: build_out/pkg_dir/
           if-no-files-found: warn
