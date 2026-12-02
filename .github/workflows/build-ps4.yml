@@ -109,7 +109,7 @@ jobs:
           make -j"$(nproc)"
           file build/after_hours.elf eboot.bin
           test -s eboot.bin
-          test -s IV0000-AFTRO0001_00-AFTERHOURS000001.pkg
+          test -s IV0000-AFTR00001_00-AFTERHOURS000001.pkg
 
       - name: Upload FPKG and build metadata
         uses: actions/upload-artifact@v4
@@ -117,7 +117,7 @@ jobs:
           name: AFTER-HOURS-PS4-FPKG
           if-no-files-found: error
           path: |
-            IV0000-AFTRO0001_00-AFTERHOURS000001.pkg
+            IV0000-AFTR00001_00-AFTERHOURS000001.pkg
             eboot.bin
             build/after_hours.elf
             pkg.gp4
