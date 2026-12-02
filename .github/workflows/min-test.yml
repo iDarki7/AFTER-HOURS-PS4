@@ -90,7 +90,7 @@ jobs:
           make SRC_CPP=tests/min/main.cpp LIBS="-lc -lkernel -lc++" -j"$(nproc)"
           file build/after_hours.elf eboot.bin
           test -s eboot.bin
-          test -s IV0000-AFTR00001_00-AFTERHOURS000001.pkg
+          test -s IV0000-CUSA90001_00-AFTERHOURS000001.pkg
 
       - name: Upload minimal test PKG
         uses: actions/upload-artifact@v4
@@ -98,7 +98,7 @@ jobs:
           name: MINIMAL-TEST-PKG
           if-no-files-found: error
           path: |
-            IV0000-AFTR00001_00-AFTERHOURS000001.pkg
+            IV0000-CUSA90001_00-AFTERHOURS000001.pkg
             eboot.bin
             build/after_hours.elf
             pkg.gp4

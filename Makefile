@@ -3,10 +3,10 @@
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT := 1
 
 # AFTER HOURS - OpenOrbis PS4 build
-TITLE       := AFTER HOURS - PS4 Prototype 0.1
+TITLE       := AFTER HOURS
 VERSION     := 01.00
-TITLE_ID    := AFTR00001
-CONTENT_ID  := IV0000-AFTR00001_00-AFTERHOURS000001
+TITLE_ID    := CUSA90001
+CONTENT_ID  := IV0000-CUSA90001_00-AFTERHOURS000001
 
 # OpenOrbis PS4 libraries. SDL2 must come from the OpenOrbis toolchain,
 # never from Ubuntu's libsdl2-dev package.
