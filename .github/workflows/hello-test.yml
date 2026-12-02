@@ -59,4 +59,4 @@ jobs:
         with:
           name: HELLO-WORLD-PKG
           if-no-files-found: error
-          path: hello_out/*.pkgSPACE/hello_out"
+          path: hello_out/*.pkg
