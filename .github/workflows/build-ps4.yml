@@ -20,6 +20,9 @@ permissions:
 jobs:
   build-fpkg:
     runs-on: ubuntu-latest
+    env:
+      # PkgTool.Core (.NET) fails on runners without ICU; invariant mode avoids it.
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
