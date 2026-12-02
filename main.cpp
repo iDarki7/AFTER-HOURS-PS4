@@ -75,7 +75,8 @@ static void renderWorld(SDL_Renderer* renderer) {
         }
         float dist = side==0 ? (mapX-player.x+(1-stepX)/2.0f)/(rayX==0?0.0001f:rayX)
                              : (mapY-player.y+(1-stepY)/2.0f)/(rayY==0?0.0001f:rayY);
-        dist=std::max(0.08f, std::fabs(dist));
+        dist = (dist < 0.0f) ? -dist : dist;
+if (dist < 0.08f) dist = 0.08f;
         int h=(int)(SH/(dist*1.15f)); int top=std::max(0,SH/2-h/2), bottom=std::min(SH,SH/2+h/2);
         int shade=(int)(175.0f/(1.0f+dist*0.18f));
         if(side) shade=(int)(shade*0.72f);
