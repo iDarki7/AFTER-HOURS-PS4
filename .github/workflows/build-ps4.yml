@@ -32,6 +32,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang lld make curl tar file unzip python3
 
+      # PkgTool.Core links against OpenSSL 1.1 (libssl.so.1.1) for package signing.
+      # ubuntu-latest (22.04/24.04) ships only libssl3, so pkg_build aborts without it.
+      - name: Install libssl1.1 for PkgTool.Core
+        run: |
+          wget -q -O /tmp/libssl1.1.deb "http://security.ubuntu.com/ubuntu/pool/main/o/openssl/libssl1.1_1.1.1f-1ubuntu2_amd64.deb"
+          sudo dpkg -i /tmp/libssl1.1.deb
+          ls -l /usr/lib/x86_64-linux-gnu/libssl.so.1.1 /usr/lib/x86_64-linux-gnu/libcrypto.so.1.1
+
       - name: Prepare source and package metadata
         shell: bash
         run: |
