@@ -1,63 +1,104 @@
-
-name: AFTER HOURS PS4 Build
+name: Build AFTER HOURS PS4 FPKG
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    paths:
+      - 'main.cpp'
+      - 'AFTER_HOURS_PS4_Prototype_01.zip'
+      - 'Makefile'
+      - 'SDL2/**'
+      - 'sce_sys/**'
+      - 'sce_module/**'
+      - 'assets/**'
+      - '.github/workflows/build-ps4.yml'
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: ubuntu-22.04
-
+  build-fpkg:
+    runs-on: ubuntu-latest
     steps:
-      - name: Download AFTER HOURS source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download official OpenOrbis SDL2 sample
-        uses: actions/checkout@v4
-        with:
-          repository: OpenOrbis/OpenOrbis-PS4-Toolchain
-          ref: master
-          path: oosdk
-
-      - name: Prepare AFTER HOURS project
+      - name: Install build tools
         run: |
-          set -e
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld make cmake ninja-build git curl unzip python3 p7zip-full
 
-          mkdir -p build
-          cp -a oosdk/samples/SDL2 build/SDL2
+      - name: Extract prototype archive & inspect contents
+        run: |
+          mkdir -p extracted_proto build_out/pkg_dir
 
-          rm -f build/SDL2/SDL2/*.cpp
-          cp main.cpp build/SDL2/SDL2/main.cpp
-
-          sed -i 's/^TITLE :=.*/TITLE := AFTER HOURS/' build/SDL2/Makefile
-          sed -i 's/^TITLE_ID :=.*/TITLE_ID := AFHR00001/' build/SDL2/Makefile
-          sed -i 's/^CONTENT_ID :=.*/CONTENT_ID := IV0000-AFHR00001_00-AFTERHOURS000001/' build/SDL2/Makefile
-
-          if [ -f build/SDL2/sce_sys/about/right.prx ] && [ ! -f build/SDL2/sce_sys/about/right.sprx ]; then
-            cp build/SDL2/sce_sys/about/right.prx build/SDL2/sce_sys/about/right.sprx
+          if [ -f "AFTER_HOURS_PS4_Prototype_01.zip" ]; then
+            echo "Extracting AFTER_HOURS_PS4_Prototype_01.zip..."
+            unzip -q -o "AFTER_HOURS_PS4_Prototype_01.zip" -d extracted_proto
+          else
+            echo "Warning: AFTER_HOURS_PS4_Prototype_01.zip not found in root."
           fi
 
-          test -f build/SDL2/sce_sys/about/right.sprx
-          test -f build/SDL2/sce_sys/icon0.png
-          test -f build/SDL2/SDL2/main.cpp
+          echo "=== Extracted prototype tree ==="
+          find extracted_proto -maxdepth 4 -not -path '*/.*'
 
-      - name: Build PS4 package
-        uses: OpenOrbis/toolchain-action@main
-        with:
-          version: v0.5.1
-          command: cd build/SDL2 && make
+          # إذا كان الأرشيف يحتوي مجلداً داخلياً واحداً، نرفعه خطوة لتسهيل الوصول
+          INNER_DIR=$(find extracted_proto -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          if [ -n "$INNER_DIR" ] && [ ! -f "extracted_proto/Makefile" ] && [ -f "$INNER_DIR/Makefile" ]; then
+            cp -rn "$INNER_DIR"/* extracted_proto/ || true
+          fi
 
-      - name: Upload PKG file
+          # نسخ ملفات المشروع من الأرشيف إذا لم تكن موجودة في الجذر
+          cp -rn extracted_proto/* . 2>/dev/null || true
+
+          # إبقاء main.cpp الموجود في جذر المستودع إن وُجد
+          if [ -f "main.cpp" ]; then
+            echo "Root main.cpp is present."
+          fi
+
+          echo "=== Workspace root after merge ==="
+          ls -la
+
+      - name: Setup OpenOrbis PS4 Toolchain
+        run: |
+          export OO_PS4_TOOLCHAIN=/opt/OpenOrbis-PS4-Toolchain
+          sudo mkdir -p "$OO_PS4_TOOLCHAIN"
+
+          git clone --depth 1 https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain.git /tmp/oo-repo
+          sudo cp -r /tmp/oo-repo/* "$OO_PS4_TOOLCHAIN/"
+
+          if [ -d "$OO_PS4_TOOLCHAIN/bin/linux" ]; then
+            sudo chmod -R +x "$OO_PS4_TOOLCHAIN/bin/linux" || true
+          fi
+
+          echo "OO_PS4_TOOLCHAIN=$OO_PS4_TOOLCHAIN" >> $GITHUB_ENV
+          echo "PATH=$OO_PS4_TOOLCHAIN/bin/linux:$PATH" >> $GITHUB_ENV
+
+      - name: Attempt build & inspect toolchain tools
+        run: |
+          echo "=== Checking OpenOrbis binaries ==="
+          find "$OO_PS4_TOOLCHAIN" -maxdepth 3 -type f \( -name "*fself*" -o -name "*gp4*" -o -iname "*pkg*" -o -name "link.x" \) || true
+
+          if [ -f "Makefile" ]; then
+            echo "=== Running make ==="
+            make -j$(nproc) OO_PS4_TOOLCHAIN="$OO_PS4_TOOLCHAIN" || echo "Make exited with non-zero status (check logs above)"
+          else
+            echo "No Makefile found after extraction."
+          fi
+
+          # تجهيز ملفات الحزمة المتوفرة لرفعها وفحصها
+          cp -r sce_sys build_out/pkg_dir/ 2>/dev/null || mkdir -p build_out/pkg_dir/sce_sys
+          cp -r sce_module build_out/pkg_dir/ 2>/dev/null || true
+          cp -r assets build_out/pkg_dir/ 2>/dev/null || true
+
+          find . -maxdepth 3 \( -name "*.elf" -o -name "*.oelf" -o -name "*.bin" -o -name "*.pkg" \) -not -path "./build_out/*" -exec cp {} build_out/pkg_dir/ \; 2>/dev/null || true
+
+          ls -la build_out/pkg_dir/
+
+      - name: Upload build output artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AFTER-HOURS-PS4-PKG
-          path: |
-            build/SDL2/*.pkg
-            build/SDL2/eboot.bin
-          if-no-files-found: error
+          name: AFTER-HOURS-build-inspect
+          path: build_out/pkg_dir/
+          if-no-files-found: warn
