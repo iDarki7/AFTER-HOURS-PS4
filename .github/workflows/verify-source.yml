@@ -1,38 +1,24 @@
-name: Verify AFTER HOURS Source
+name: AFTER HOURS - Source Check
 
 on:
   push:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Verify project source files
+      - name: Check source files
         run: |
-          if [ ! -f "main.cpp" ]; then
-            echo "main.cpp not found in repository root"
-            exit 1
-          fi
+          test -f main.cpp
+          test -f README.md
+          test -f PROJECT_STATUS
+          echo "AFTER HOURS source files verified"
 
-          mkdir -p build/source
-          cp -r .github README.md main.cpp build/source/ 2>/dev/null || true
-          if [ -f "PROJECT_STATUS.txt" ]; then
-            cp PROJECT_STATUS.txt build/source/
-          elif [ -f "PROJECT_STATUS" ]; then
-            cp PROJECT_STATUS build/source/
-          fi
+      - name: Install SDL2 headers
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
 
-          echo "Project source verified successfully"
-
-      - name: Upload verified source
-        uses: actions/upload-artifact@v4
-        with:
-          name: AFTER-HOURS-source
-          path: build/source/
+      - name: Check C++ syntax
+        run: g++ -std=c++17 -fsyntax-only main.cpp $(sdl2-config --cflags)
