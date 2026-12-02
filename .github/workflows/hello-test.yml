@@ -44,10 +44,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SRC="$OO_PS4_TOOLCHAIN/samples/hello_world"
-          test -f "$SRC/Makefile"
-          cp -r "$SRC" "$RUNNER_TEMP/hello_world"
-          cd "$RUNNER_TEMP/hello_world"
+          cp -r "$OO_PS4_TOOLCHAIN/samples" "$RUNNER_TEMP/samples"
+          cd "$RUNNER_TEMP/samples/hello_world"
           make clean || true
           make
           PKG="$(find . -name '*.pkg' -type f | head -n1)"
@@ -61,4 +59,4 @@ jobs:
         with:
           name: HELLO-WORLD-PKG
           if-no-files-found: error
-          path: hello_out/*.pkg
+          path: hello_out/*.pkgSPACE/hello_out"
