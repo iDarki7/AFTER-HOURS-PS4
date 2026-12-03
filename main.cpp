@@ -184,6 +184,13 @@ static bool gStrangeDone = false;
 static float gTime = 75.f;
 static int gToSpawn = 2;
 static int gCarsLeft = 1;
+static float gFuelLiters = 0.f;
+static int gFuelTarget = 25;
+static int gFuelPrice = 1200;
+static int gSideMission = 0;
+static int gSideProgress = 0;
+static bool gSideComplete = false;
+static float gSideTime = 45.f;
 static float gSpawnIn = 2.f;
 static float gBathIn = -1.f;
 static float gBackIn = -1.f;
@@ -268,8 +275,29 @@ static void loadSave() {
     gHasSave = true;
 }
 
+static const char* sideMissionName() {
+    if (gSideMission == 0) return "CLEAN THE SPILL";
+    if (gSideMission == 1) return "RESTOCK THE SHOP";
+    return "SERVE A CUSTOMER";
+}
+
+static void completeSideMission(int reward) {
+    if (gSideComplete) return;
+    gSideComplete = true;
+    gSideProgress = 1;
+    gMoney += reward;
+    say("SIDE MISSION COMPLETE", 3.f);
+}
+
 static void setupNight() {
     gTime = 70.f;
+    gFuelLiters = 0.f;
+    gFuelTarget = 20 + gNight * 5;
+    gFuelPrice = 1200 + (gNight - 1) * 100;
+    gSideMission = (gNight - 1) % 3;
+    gSideProgress = 0;
+    gSideComplete = false;
+    gSideTime = 42.f;
     gSpill = true;
     gRestocked = false;
     gStrangeDone = false;
@@ -338,6 +366,7 @@ static void spawnCustomer() {
 static void spawnCar() {
     gCar.active = true;
     gCar.fuel = 0.f;
+    gFuelLiters = 0.f;
     gCar.pump = (gNight + gMoney) % 3;
     gCarsLeft--;
     say("A CAR IS AT THE PUMPS", 3.f);
@@ -392,6 +421,7 @@ static void serveNpc(bool accept) {
     if (gNpc.kind == 0) {
         if (!accept) { gCrouch = !gCrouch; return; }
         gMoney += 25;
+        if (gSideMission == 2) completeSideMission(50);
         say("SERVED. PLUS 25", 2.f);
         beginLeave(&gNpc);
         return;
@@ -454,10 +484,14 @@ static void interact(bool accept, bool holding) {
     }
     if (nearCell('V', 1.5f)) { gMode = MODE_CCTV; gCam = 0; say("CCTV", 1.f); return; }
     if (!gRestocked && nearCell('S', 1.6f)) {
-        gRestocked = true; gMoney += 10; say("SHELVES RESTOCKED", 2.f); return;
+        gRestocked = true; gMoney += 10;
+        if (gSideMission == 1) completeSideMission(40);
+        say("SHELVES RESTOCKED", 2.f); return;
     }
     if (gSpill && nearCell('F', 1.3f)) {
-        gSpill = false; gMoney += 10; say("SPILL CLEANED", 2.f); return;
+        gSpill = false; gMoney += 10;
+        if (gSideMission == 0) completeSideMission(35);
+        say("SPILL CLEANED", 2.f); return;
     }
     if (gCar.active && dist2(gPx, gPy, PUMPX[gCar.pump], PUMPY[gCar.pump]) < 2.4f) {
         if (holding) return;
@@ -488,6 +522,10 @@ static void updateNpc(float dt) {
 }
 
 static void updatePlay(float dt, bool holding) {
+    if (!gSideComplete && gSideTime > 0.f) {
+        gSideTime -= dt;
+        if (gSideTime <= 0.f) { gSideTime = 0.f; say("SIDE MISSION FAILED", 2.f); }
+    }
     if ((int)gPx >= 1 && (int)gPx <= 7 && (int)gPy >= 14) {
         if (!(gFlags & FLAG_BATH)) say("YOU BROKE THE BATHROOM RULE", 3.f);
         gFlags |= FLAG_BATH;
@@ -518,9 +556,14 @@ static void updatePlay(float dt, bool holding) {
     if (gCar.active && holding && dist2(gPx, gPy, PUMPX[gCar.pump], PUMPY[gCar.pump]) < 2.4f) {
         gCar.fuel += dt * 0.45f;
         if (gCar.fuel >= 1.f) {
+            gCar.fuel = 1.f;
+            gFuelLiters = (float)gFuelTarget;
+            int payout = (gFuelTarget * gFuelPrice) / 1000;
             gCar.active = false;
-            gMoney += 30;
-            say("CAR FUELED. PLUS 30", 2.f);
+            gMoney += payout;
+            say("CAR FUELED. PLUS IQD", 2.f);
+        } else {
+            gFuelLiters = gFuelTarget * gCar.fuel;
         }
     }
     gTime -= dt;
@@ -691,6 +734,8 @@ static void renderHud(int axes) {
         int w = (int)(80 * gCar.fuel);
         rect(150, IH - 14, 80, 6, pack(20, 20, 20));
         rect(150, IH - 14, w, 6, pack(40, 160, 70));
+        textf(245, IH - 18, ink, "FUEL %dL", (int)gFuelLiters);
+        textf(305, IH - 18, dim, "PRICE %d", gFuelPrice);
     }
 }
 
@@ -783,7 +828,11 @@ int main(int, char**) {
         if (press[2] && gMode == MODE_PLAY) {
             if (gItem == 0) gFlash = !gFlash && gBattery > 1.f;
             else if (gItem == 1) say(nightRule(), 4.f);
-            else if (gSpill && nearCell('F', 1.4f)) { gSpill = false; gMoney += 10; say("SPILL CLEANED", 2.f); }
+            else if (gSpill && nearCell('F', 1.4f)) {
+                gSpill = false; gMoney += 10;
+                if (gSideMission == 0) completeSideMission(35);
+                say("SPILL CLEANED", 2.f);
+            }
             else say("NOTHING TO USE", 1.5f);
         }
         bool l2 = down[18] || (axes >= 5 && axisOr(joy, 4) > 0.5f);
