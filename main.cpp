@@ -1,3 +1,13 @@
+// AFTER HOURS — PS4 Prototype 0.2
+// PHASE 1: CONTROL REBUILD
+// - Full SDL_GameController API (standard mapping, fixes auto-rotation
+//   caused by raw joystick axis indices on OpenOrbis SDL2).
+// - Left stick: move. Right stick: look (yaw + pitch). Proper dead zones.
+// - Cross interact/confirm (hold = fuel), Circle back/crouch, Square use tool,
+//   Triangle task notebook, L1/R1 cycle tool, D-Pad direct tool select,
+//   Options pause, R2 fuel hold, L2 flashlight.
+// - On-title axis debug overlay for on-console verification.
+
 #include <SDL.h>
 #include <cmath>
 #include <cstdint>
@@ -168,6 +178,12 @@ static void textf(int x, int y, uint32_t c, const char* fmt, int a) {
     text(x, y, buf, c);
 }
 
+static void textf2(int x, int y, uint32_t c, const char* fmt, int a, int b) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), fmt, a, b);
+    text(x, y, buf, c);
+}
+
 static int gNight = 1;
 static int gMoney = 0;
 static int gUnease = 0;
@@ -199,6 +215,7 @@ static bool gHasSave = false;
 static char gMsg[64] = "CROSS START";
 static float gMsgT = 4.f;
 static int gCam = 0;
+static bool gShowNotebook = false;  // Triangle task notebook overlay
 
 enum Mode { MODE_TITLE = 0, MODE_PLAY, MODE_CCTV, MODE_PAUSE, MODE_END };
 static int gMode = MODE_TITLE;
@@ -448,6 +465,18 @@ static void serveNpc(bool accept) {
     }
 }
 
+static void useTool() {
+    if (gMode != MODE_PLAY) return;
+    if (gItem == 0) gFlash = !gFlash && gBattery > 1.f;
+    else if (gItem == 1) say(nightRule(), 4.f);
+    else if (gSpill && nearCell('F', 1.4f)) {
+        gSpill = false; gMoney += 10;
+        if (gSideMission == 0) completeSideMission(35);
+        say("SPILL CLEANED", 2.f);
+    }
+    else say("NOTHING TO USE", 1.5f);
+}
+
 static void interact(bool accept, bool holding) {
     if (gMode == MODE_TITLE) {
         if (accept) {
@@ -645,9 +674,6 @@ static void renderView(float px, float py, float ang, float pitch, bool flash, f
         int top = horizon - h / 2;
         column(x, top, top + h, shade(rr, gg, bb, dist, aim, amb, flicker));
     }
-    if (gSpill) {
-        // stain is a flat marker, drawn as a short dark sprite at the spill cell
-    }
     struct Spr { float x, y, scale; int r, g, b; };
     Spr spr[6];
     int ns = 0;
@@ -670,7 +696,6 @@ static void renderView(float px, float py, float ang, float pitch, bool flash, f
         spr[ns].x = 16.5f; spr[ns].y = 12.5f; spr[ns].scale = 0.25f;
         spr[ns].r = 30; spr[ns].g = 80; spr[ns].b = 30; ns++;
     }
-    // Bright 3D objective beacon: the current side mission is visible in the world.
     if (!gSideComplete && ns < 6) {
         if (gSideMission == 0) { spr[ns].x = 16.5f; spr[ns].y = 12.5f; }
         else if (gSideMission == 1) { spr[ns].x = 23.5f; spr[ns].y = 9.5f; }
@@ -700,7 +725,71 @@ static void renderView(float px, float py, float ang, float pitch, bool flash, f
     pset(IW / 2, IH / 2 + 3, pack(230, 220, 190));
 }
 
-static void renderHud(int axes) {
+// ---------------------------------------------------------------------------
+// PHASE 1 INPUT SYSTEM — SDL_GameController
+// ---------------------------------------------------------------------------
+// Why: the previous build read raw SDL_Joystick axes/buttons by index. On the
+// OpenOrbis PS4 SDL2 port the raw axis order does not match the desktop order,
+// so the "right stick" index returned a constant non-zero value -> permanent
+// auto-rotation, and button indices were unreliable. SDL_GameController gives
+// us a guaranteed, named mapping instead:
+//   LeftStick -> move, RightStick -> look,
+//   A/CROSS interact, B/CIRCLE back, X/SQUARE use, Y/TRIANGLE notebook,
+//   LB/RB cycle tool, DPad direct select, START/OPTIONS pause,
+//   LTriger flashlight, RTrigger fuel.
+// ---------------------------------------------------------------------------
+
+static SDL_GameController* gPad = 0;
+
+static float gLX = 0.f, gLY = 0.f, gRX = 0.f, gRY = 0.f;   // sticks after dead zone
+static float gTL = 0.f, gTR = 0.f;                          // triggers 0..1
+static bool  gBtnDown[SDL_CONTROLLER_BUTTON_MAX];
+static bool  gBtnPrev[SDL_CONTROLLER_BUTTON_MAX];
+static bool  gBtnPress[SDL_CONTROLLER_BUTTON_MAX];
+
+// Dead zone: kills stick drift/center offset. Rescales the remaining range so
+// full deflection still reaches 1.0 and movement starts smoothly.
+static float applyDeadZone(float v, float dead) {
+    if (v > 1.f) v = 1.f;
+    if (v < -1.f) v = -1.f;
+    float a = std::fabs(v);
+    if (a <= dead) return 0.f;
+    float out = (a - dead) / (1.f - dead);
+    // slight response curve for finer aim near the edge of the dead zone
+    out = out * (0.65f + 0.35f * out);
+    return v < 0.f ? -out : out;
+}
+
+static float triggerValue(Sint16 raw) {
+    // SDL trigger axes rest at -32767 and reach +32767 when fully pressed
+    float v = (raw + 32767.f) / 65534.f;
+    if (v < 0.f) v = 0.f;
+    if (v > 1.f) v = 1.f;
+    return v;
+}
+
+static void readInput() {
+    for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) {
+        gBtnPrev[i] = gBtnDown[i];
+        gBtnDown[i] = gPad ? SDL_GameControllerGetButton(gPad, (SDL_GameControllerButton)i) != 0 : false;
+        gBtnPress[i] = gBtnDown[i] && !gBtnPrev[i];
+    }
+    if (!gPad) {
+        gLX = gLY = gRX = gRY = gTL = gTR = 0.f;
+        return;
+    }
+    gLX = applyDeadZone(SDL_GameControllerGetAxis(gPad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.f, 0.18f);
+    gLY = applyDeadZone(SDL_GameControllerGetAxis(gPad, SDL_CONTROLLER_AXIS_LEFTY) / 32767.f, 0.18f);
+    gRX = applyDeadZone(SDL_GameControllerGetAxis(gPad, SDL_CONTROLLER_AXIS_RIGHTX) / 32767.f, 0.18f);
+    gRY = applyDeadZone(SDL_GameControllerGetAxis(gPad, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.f, 0.18f);
+    gTL = triggerValue(SDL_GameControllerGetAxis(gPad, SDL_CONTROLLER_AXIS_TRIGGERLEFT));
+    gTR = triggerValue(SDL_GameControllerGetAxis(gPad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+}
+
+static bool btnDown(SDL_GameControllerButton b) { return gBtnDown[b]; }
+static bool btnPress(SDL_GameControllerButton b) { return gBtnPress[b]; }
+
+static void renderHud(int padOk) {
     uint32_t ink = pack(230, 220, 190);
     uint32_t dim = pack(140, 150, 160);
     rect(0, 0, IW, 18, pack(0, 0, 0));
@@ -720,13 +809,32 @@ static void renderHud(int axes) {
     }
     if (gMsgT > 0.f) text(4, IH - 28, gMsg, ink);
     if (gMode == MODE_PLAY) text(4, IH - 16, nightRule(), dim);
+
+    if (gShowNotebook && (gMode == MODE_PLAY || gMode == MODE_PAUSE)) {
+        rect(200, 24, 178, 78, pack(0, 0, 0));
+        text(208, 30, "TASK BOOK", pack(255, 190, 35));
+        text(208, 40, "MAIN: FINISH THE SHIFT", ink);
+        text(208, 48, nightRule(), ink);
+        uint32_t sideInk = gSideComplete ? pack(100, 235, 125) : pack(255, 190, 35);
+        text(208, 58, sideMissionName(), sideInk);
+        textf2(208, 68, dim, "LEFT %d SEC", 0, (int)gSideTime);
+        text(208, 78, gSideComplete ? "SIDE: DONE" : "SIDE: ACTIVE", sideInk);
+        text(208, 88, "TRIANGLE CLOSES", dim);
+    }
+
     if (gMode == MODE_TITLE) {
-        rect(70, 70, 244, 70, pack(0, 0, 0));
-        text(108, 80, "AFTER HOURS", ink);
-        text(96, 90, "BUILD 0.3 - CONTROL FIX", pack(255, 190, 35));
-        text(78, 102, "CROSS STARTS THE SHIFT", ink);
-        if (gHasSave) text(78, 108, "SQUARE CONTINUES", ink);
-        text(78, 120, axes > 0 ? "PAD READY" : "NO PAD", axes > 0 ? pack(120, 200, 120) : pack(200, 80, 80));
+        rect(70, 60, 244, 84, pack(0, 0, 0));
+        text(108, 68, "AFTER HOURS", ink);
+        text(96, 78, "BUILD 0.4 - PAD FIX", pack(255, 190, 35));
+        text(78, 90, "CROSS STARTS THE SHIFT", ink);
+        if (gHasSave) text(78, 98, "SQUARE CONTINUES", ink);
+        text(78, 108, padOk ? "PAD READY" : "NO PAD", padOk ? pack(120, 200, 120) : pack(200, 80, 80));
+        // On-console axis verification: values must sit at 0 when sticks are
+        // untouched. Any non-zero reading here means drift/mapping issues.
+        textf2(78, 118, dim, "LX %d", (int)(gLX * 99.f), (int)(gLY * 99.f));
+        text(108, 118, "LY", dim);
+        textf2(78, 126, dim, "RX %d", (int)(gRX * 99.f), (int)(gRY * 99.f));
+        text(108, 126, "RY", dim);
     } else if (gMode == MODE_PAUSE) {
         rect(90, 80, 200, 50, pack(0, 0, 0));
         text(140, 90, "PAUSED", ink);
@@ -779,21 +887,6 @@ static void present(SDL_Window* window, SDL_Surface* surf) {
     SDL_UpdateWindowSurface(window);
 }
 
-static float axisOr(SDL_Joystick* joy, int i) {
-    if (!joy || i < 0 || i >= SDL_JoystickNumAxes(joy)) return 0.f;
-    float v = SDL_JoystickGetAxis(joy, i) / 32767.f;
-    if (v > 1.f) v = 1.f;
-    if (v < -1.f) v = -1.f;
-    // PS4 sticks can report a small non-zero center value. Ignore it and
-    // rescale the remaining range so movement starts only on real input.
-    const float dead = 0.30f;
-    float av = std::fabs(v);
-    if (av <= dead) return 0.f;
-    float out = (av - dead) / (1.f - dead);
-    if (out > 1.f) out = 1.f;
-    return v < 0.f ? -out : out;
-}
-
 int main(int, char**) {
     setvbuf(stdout, 0, _IONBF, 0);
     DOOR_COUNT = 0;
@@ -806,7 +899,7 @@ int main(int, char**) {
                 DOOR_COUNT++;
             }
     loadSave();
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK) != 0) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         for (;;) {}
     }
     SDL_Window* window = SDL_CreateWindow("AFTER HOURS",
@@ -814,10 +907,12 @@ int main(int, char**) {
     if (!window) for (;;) {}
     SDL_Surface* surf = SDL_GetWindowSurface(window);
     if (!surf || !surf->pixels) for (;;) {}
-    SDL_Joystick* joy = 0;
-    if (SDL_NumJoysticks() > 0) joy = SDL_JoystickOpen(0);
-    int axes = joy ? SDL_JoystickNumAxes(joy) : 0;
-    bool prev[32] = {};
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        if (SDL_IsGameController(i)) {
+            gPad = SDL_GameControllerOpen(i);
+            if (gPad) break;
+        }
+    }
     uint32_t last = SDL_GetTicks();
     for (;;) {
         uint32_t now = SDL_GetTicks();
@@ -826,63 +921,79 @@ int main(int, char**) {
         if (dt < 0.f) dt = 0.f;
         if (dt > 0.05f) dt = 0.05f;
         SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {}
-        bool down[32] = {};
-        int nbtn = joy ? SDL_JoystickNumButtons(joy) : 0;
-        if (nbtn > 32) nbtn = 32;
-        for (int i = 0; i < nbtn; ++i) down[i] = SDL_JoystickGetButton(joy, i) != 0;
-        bool press[32];
-        for (int i = 0; i < 32; ++i) press[i] = down[i] && !prev[i];
-        float lx = axisOr(joy, 0);
-        float ly = axisOr(joy, 1);
-        float rx = axes >= 4 ? axisOr(joy, 2) : 0.f;
-        float ry = axes >= 4 ? axisOr(joy, 3) : 0.f;
-        float r2 = 0.f;
-        if (axes >= 6) r2 = axisOr(joy, 5);
-        if (r2 < 0.f) r2 = -r2;
-        bool holding = down[0] || down[19] || r2 > 0.45f;
-        if (press[9] && gMode != MODE_TITLE && gMode != MODE_END) {
+        while (SDL_PollEvent(&ev)) {
+            // Hot-plug: if a pad connects mid-session, grab it.
+            if (ev.type == SDL_CONTROLLERDEVICEADDED && !gPad)
+                gPad = SDL_GameControllerOpen(ev.cdevice.which);
+            else if (ev.type == SDL_CONTROLLERDEVICEREMOVED && gPad)
+                gPad = 0;
+        }
+        readInput();
+
+        bool crossPress  = btnPress(SDL_CONTROLLER_BUTTON_A);
+        bool circlePress = btnPress(SDL_CONTROLLER_BUTTON_B);
+        bool squarePress = btnPress(SDL_CONTROLLER_BUTTON_X);
+        bool triPress    = btnPress(SDL_CONTROLLER_BUTTON_Y);
+        bool l1Press     = btnPress(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+        bool r1Press     = btnPress(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+        bool optionsPress= btnPress(SDL_CONTROLLER_BUTTON_START);
+        bool dUp         = btnPress(SDL_CONTROLLER_BUTTON_DPAD_UP);
+        bool dDown       = btnPress(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        bool dLeft       = btnPress(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        bool dRight      = btnPress(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+
+        bool holdingFuel = btnDown(SDL_CONTROLLER_BUTTON_A) || gTR > 0.45f;
+
+        // Options: pause / resume (never on title or ending screens)
+        if (optionsPress && gMode != MODE_TITLE && gMode != MODE_END) {
             if (gMode == MODE_PAUSE) gMode = gPausedFrom;
             else { gPausedFrom = gMode; gMode = MODE_PAUSE; }
         }
-        if (press[3] && gMode == MODE_PLAY) gItem = (gItem + 1) % 3;
-        if (press[2] && gMode == MODE_PLAY) {
-            if (gItem == 0) gFlash = !gFlash && gBattery > 1.f;
-            else if (gItem == 1) say(nightRule(), 4.f);
-            else if (gSpill && nearCell('F', 1.4f)) {
-                gSpill = false; gMoney += 10;
-                if (gSideMission == 0) completeSideMission(35);
-                say("SPILL CLEANED", 2.f);
-            }
-            else say("NOTHING TO USE", 1.5f);
+
+        // Triangle: task notebook overlay
+        if (triPress && (gMode == MODE_PLAY || gMode == MODE_PAUSE))
+            gShowNotebook = !gShowNotebook;
+
+        // L1/R1: cycle tool
+        if ((l1Press || r1Press) && gMode == MODE_PLAY)
+            gItem = (gItem + (r1Press ? 1 : 2)) % 3;
+
+        // D-Pad: direct tool select
+        if (gMode == MODE_PLAY) {
+            if (dUp)    gItem = 0;
+            if (dRight) gItem = 1;
+            if (dDown)  gItem = 2;
         }
-        bool l2 = down[18] || (axes >= 5 && axisOr(joy, 4) > 0.5f);
+
+        // Square: use tool / continue save on title
+        if (squarePress) {
+            if (gMode == MODE_TITLE && gHasSave) {
+                setupNight();
+                gMode = MODE_PLAY;
+            } else {
+                useTool();
+            }
+        }
+
+        // L2: flashlight toggle
+        bool l2 = gTL > 0.5f;
         if (l2 && !gL2Held && gMode == MODE_PLAY) {
             if (gFlash) gFlash = false;
             else if (gBattery > 1.f) gFlash = true;
         }
         gL2Held = l2;
-        if (gMode == MODE_TITLE && press[2] && gHasSave) {
-            setupNight();
-            gMode = MODE_PLAY;
-        }
-        if (press[0] || (press[1] && gMode != MODE_TITLE)) interact(press[0], holding);
+
+        // Cross: confirm/interact (hold to fuel). Circle: back / refuse / crouch.
+        if (crossPress || circlePress) interact(crossPress, holdingFuel);
+
         if (gMode == MODE_PLAY) {
-            float forward = -ly;
-            float strafe = lx;
-            float turn = std::fabs(rx) > 0.001f ? rx : 0.f;
-            if (down[4]) turn -= 1.f;
-            if (down[5]) turn += 1.f;
-            if (down[13]) forward += 1.f;
-            if (down[14]) forward -= 1.f;
-            if (down[15]) strafe -= 1.f;
-            if (down[16]) strafe += 1.f;
-            if (axes < 4 && down[0] == 0) {
-                // L1/R1 already turn. If the pad only reports one stick, use it to move
-                // and shoulders to look. lx/ly stay as movement.
-            }
-            gAng += turn * 1.7f * dt;
-            gPitch -= ry * 70.f * dt;
+            // Left stick moves; right stick looks. Camera only turns when the
+            // right stick reports real input (dead zone already zeroed drift).
+            float forward = -gLY;
+            float strafe = gLX;
+            float turn = gRX;
+            gAng += turn * 1.9f * dt;
+            gPitch -= gRY * 70.f * dt;
             if (gPitch > 40.f) gPitch = 40.f;
             if (gPitch < -40.f) gPitch = -40.f;
             float spd = (gCrouch ? 1.3f : 2.3f) * dt;
@@ -890,7 +1001,7 @@ int main(int, char**) {
             float dy = (std::sin(gAng) * forward + std::cos(gAng) * strafe) * spd;
             if (canMove(gPx + dx, gPy)) gPx += dx;
             if (canMove(gPx, gPy + dy)) gPy += dy;
-            updatePlay(dt, holding);
+            updatePlay(dt, holdingFuel);
         }
         if (gMsgT > 0.f) gMsgT -= dt;
         float amb = gFlash ? 1.f : 0.30f;
@@ -905,11 +1016,9 @@ int main(int, char**) {
         }
         if (gMode == MODE_TITLE) { amb = 0.85f; gFlash = true; }
         renderView(vx, vy, va, vp, gMode == MODE_PLAY ? gFlash : true, amb, anomaly);
-        renderHud(axes);
+        renderHud(gPad != 0);
         present(window, surf);
-        for (int i = 0; i < 32; ++i) prev[i] = down[i];
         uint32_t used = SDL_GetTicks() - now;
         if (used < 33) SDL_Delay(33 - used);
     }
 }
-
