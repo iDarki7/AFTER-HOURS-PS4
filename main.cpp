@@ -694,7 +694,7 @@ static void renderHud(int axes) {
     }
 }
 
-static void present(SDL_Surface* surf) {
+static void present(SDL_Window* window, SDL_Surface* surf) {
     if (SDL_MUSTLOCK(surf)) SDL_LockSurface(surf);
     int sw = surf->w, sh = surf->h, pitch = surf->pitch / 4;
     uint32_t* dst = (uint32_t*)surf->pixels;
@@ -716,7 +716,7 @@ static void present(SDL_Surface* surf) {
         }
     }
     if (SDL_MUSTLOCK(surf)) SDL_UnlockSurface(surf);
-    SDL_UpdateWindowSurface(surf);
+    SDL_UpdateWindowSurface(window);
 }
 
 static float axisOr(SDL_Joystick* joy, int i) {
@@ -838,7 +838,7 @@ int main(int, char**) {
         if (gMode == MODE_TITLE) { amb = 0.85f; gFlash = true; }
         renderView(vx, vy, va, vp, gMode == MODE_PLAY ? gFlash : true, amb, anomaly);
         renderHud(axes);
-        present(surf);
+        present(window, surf);
         for (int i = 0; i < 32; ++i) prev[i] = down[i];
         uint32_t used = SDL_GetTicks() - now;
         if (used < 33) SDL_Delay(33 - used);
