@@ -670,6 +670,13 @@ static void renderView(float px, float py, float ang, float pitch, bool flash, f
         spr[ns].x = 16.5f; spr[ns].y = 12.5f; spr[ns].scale = 0.25f;
         spr[ns].r = 30; spr[ns].g = 80; spr[ns].b = 30; ns++;
     }
+    // Bright 3D objective beacon: the current side mission is visible in the world.
+    if (!gSideComplete && ns < 6) {
+        if (gSideMission == 0) { spr[ns].x = 16.5f; spr[ns].y = 12.5f; }
+        else if (gSideMission == 1) { spr[ns].x = 23.5f; spr[ns].y = 9.5f; }
+        else { spr[ns].x = gNpc.alive ? gNpc.x : 15.5f; spr[ns].y = gNpc.alive ? gNpc.y : 14.5f; }
+        spr[ns].scale = 0.42f; spr[ns].r = 255; spr[ns].g = 190; spr[ns].b = 35; ns++;
+    }
     for (int i = 0; i < ns; ++i) {
         float dx = spr[i].x - px, dy = spr[i].y - py;
         float cf = dx * ca + dy * sa;
@@ -704,12 +711,20 @@ static void renderHud(int axes) {
     textf(310, 4, gFlash ? pack(240, 220, 120) : dim, "L%d", (int)gBattery);
     const char* item = gItem == 0 ? "LIGHT" : gItem == 1 ? "NOTE" : "MOP";
     text(4, 22, item, dim);
+    if (gMode == MODE_PLAY) {
+        uint32_t sideInk = gSideComplete ? pack(100, 235, 125) : pack(255, 190, 35);
+        text(4, 32, "SIDE MISSION", sideInk);
+        text(4, 40, sideMissionName(), sideInk);
+        textf(4, 48, dim, "OBJECTIVE IN %d SEC", (int)gSideTime);
+        if (gSideComplete) text(4, 56, "REWARD COLLECTED", pack(100, 235, 125));
+    }
     if (gMsgT > 0.f) text(4, IH - 28, gMsg, ink);
     if (gMode == MODE_PLAY) text(4, IH - 16, nightRule(), dim);
     if (gMode == MODE_TITLE) {
         rect(70, 70, 244, 70, pack(0, 0, 0));
         text(108, 80, "AFTER HOURS", ink);
-        text(78, 96, "CROSS STARTS THE SHIFT", ink);
+        text(96, 90, "BUILD 0.2 - 3D SHIFT", pack(255, 190, 35));
+        text(78, 102, "CROSS STARTS THE SHIFT", ink);
         if (gHasSave) text(78, 108, "SQUARE CONTINUES", ink);
         text(78, 120, axes > 0 ? "PAD READY" : "NO PAD", axes > 0 ? pack(120, 200, 120) : pack(200, 80, 80));
     } else if (gMode == MODE_PAUSE) {
