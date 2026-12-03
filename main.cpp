@@ -723,7 +723,7 @@ static void renderHud(int axes) {
     if (gMode == MODE_TITLE) {
         rect(70, 70, 244, 70, pack(0, 0, 0));
         text(108, 80, "AFTER HOURS", ink);
-        text(96, 90, "BUILD 0.2 - 3D SHIFT", pack(255, 190, 35));
+        text(96, 90, "BUILD 0.3 - CONTROL FIX", pack(255, 190, 35));
         text(78, 102, "CROSS STARTS THE SHIFT", ink);
         if (gHasSave) text(78, 108, "SQUARE CONTINUES", ink);
         text(78, 120, axes > 0 ? "PAD READY" : "NO PAD", axes > 0 ? pack(120, 200, 120) : pack(200, 80, 80));
@@ -780,12 +780,18 @@ static void present(SDL_Window* window, SDL_Surface* surf) {
 }
 
 static float axisOr(SDL_Joystick* joy, int i) {
-    if (!joy || i >= SDL_JoystickNumAxes(joy)) return 0.f;
+    if (!joy || i < 0 || i >= SDL_JoystickNumAxes(joy)) return 0.f;
     float v = SDL_JoystickGetAxis(joy, i) / 32767.f;
-    if (v < 0.20f && v > -0.20f) return 0.f;
     if (v > 1.f) v = 1.f;
     if (v < -1.f) v = -1.f;
-    return v;
+    // PS4 sticks can report a small non-zero center value. Ignore it and
+    // rescale the remaining range so movement starts only on real input.
+    const float dead = 0.30f;
+    float av = std::fabs(v);
+    if (av <= dead) return 0.f;
+    float out = (av - dead) / (1.f - dead);
+    if (out > 1.f) out = 1.f;
+    return v < 0.f ? -out : out;
 }
 
 int main(int, char**) {
@@ -864,7 +870,7 @@ int main(int, char**) {
         if (gMode == MODE_PLAY) {
             float forward = -ly;
             float strafe = lx;
-            float turn = rx;
+            float turn = std::fabs(rx) > 0.001f ? rx : 0.f;
             if (down[4]) turn -= 1.f;
             if (down[5]) turn += 1.f;
             if (down[13]) forward += 1.f;
@@ -885,8 +891,6 @@ int main(int, char**) {
             if (canMove(gPx + dx, gPy)) gPx += dx;
             if (canMove(gPx, gPy + dy)) gPy += dy;
             updatePlay(dt, holding);
-        } else if (gMode == MODE_TITLE) {
-            gAng += dt * 0.15f;
         }
         if (gMsgT > 0.f) gMsgT -= dt;
         float amb = gFlash ? 1.f : 0.30f;
